@@ -42,8 +42,11 @@ jobs:
         run: |
           mkdir -p out
           zcat configs/running.config.gz > out/.config
+          # arch/arm64/kernel/process.c calls teo_wfi_timeout_ns() unconditionally,
+          # which is defined in drivers/cpuidle/governors/teo.c (CONFIG_CPU_IDLE_GOV_TEO).
+          bash scripts/config --file out/.config --enable CPU_IDLE_GOV_TEO
           make O=out ARCH=arm64 olddefconfig
-          grep -E 'CONFIG_KSU|CONFIG_LOCALVERSION' out/.config
+          grep -E 'CONFIG_KSU|CONFIG_LOCALVERSION|CONFIG_CPU_IDLE_GOV_TEO' out/.config
           KREL=$(make -s O=out ARCH=arm64 kernelrelease)
           echo "kernelrelease=$KREL"
           test "$KREL" = "4.19.325-perf" || { echo "kernelrelease mismatch with running kernel (4.19.325-perf)"; exit 1; }
@@ -57,8 +60,10 @@ jobs:
           make -j$(nproc) O=out ARCH=arm64 \
             CC=clang CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- > build.log 2>&1 || {
-              echo "=== BUILD FAILED: last 120 lines ==="
-              tail -n 120 build.log
+              echo "=== BUILD FAILED: compiler errors ==="
+              grep -E 'error:|Error [0-9]|undefined reference|No such file' build.log | tail -n 40
+              echo "=== last 20 lines ==="
+              tail -n 20 build.log
               exit 1
             }
           echo "=== BUILD OK: last 20 lines ==="
