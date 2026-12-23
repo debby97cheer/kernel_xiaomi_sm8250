@@ -1,0 +1,76 @@
+name: Build pipa Kernel (RKSU Android 17 init.rc fix)
+
+on:
+  workflow_dispatch:
+    inputs:
+      CLANG_VER:
+        description: "Clang major version (14 recommended, fallback 12)"
+        required: true
+        default: "14"
+        type: choice
+        options:
+          - "14"
+          - "12"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          ref: 17.rksu-teo
+          fetch-depth: 1
+
+      - name: Install toolchain and build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential flex bison libelf-dev libssl-dev bc \
+            zip xz-utils unzip wget curl python3 \
+            clang-${{ inputs.CLANG_VER }} llvm-${{ inputs.CLANG_VER }} lld-${{ inputs.CLANG_VER }} \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-${{ inputs.CLANG_VER }} 100
+
+      - name: Apply Android 17 init.rc blob fix
+        run: |
+          cp patches/ksu_rc_blob.h drivers/kernelsu/ksu_rc_blob.h
+          patch -p1 < patches/android17-initrc-fix.patch
+          grep -n 'served blob' drivers/kernelsu/ksud.c
+
+      - name: Prepare config from running kernel
+        run: |
+          mkdir -p out
+          zcat configs/running.config.gz > out/.config
+          make O=out ARCH=arm64 olddefconfig
+          grep -E 'CONFIG_KSU|CONFIG_LOCALVERSION' out/.config
+          KREL=$(make -s O=out ARCH=arm64 kernelrelease)
+          echo "kernelrelease=$KREL"
+          test "$KREL" = "4.19.325-perf" || { echo "kernelrelease mismatch with running kernel (4.19.325-perf)"; exit 1; }
+
+      - name: Build kernel
+        run: |
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export KBUILD_BUILD_USER=pipa
+          export KBUILD_BUILD_HOST=github-actions
+          make -j$(nproc) O=out ARCH=arm64 \
+            CC=clang CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu-
+          ls -lh out/arch/arm64/boot/Image
+
+      - name: Package AnyKernel3
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+          cp out/arch/arm64/boot/Image AnyKernel3/Image
+          sed -i 's|^block=.*|block=/dev/block/by-name/boot_a /dev/block/by-name/boot_b|' AnyKernel3/anykernel.sh
+          sed -i 's|^kernel=.*|kernel=Image|' AnyKernel3/anykernel.sh
+          sed -i 's|^is_slot_device=.*|is_slot_device=1|' AnyKernel3/anykernel.sh
+          ( cd AnyKernel3 && zip -r9 ../AnyKernel3-pipa-rksu-fix.zip * -x .git\* README.md )
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnyKernel3-pipa-rksu-fix
+          path: AnyKernel3-pipa-rksu-fix.zip
+          if-no-files-found: error
