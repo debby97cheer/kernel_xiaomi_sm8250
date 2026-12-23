@@ -56,7 +56,13 @@ jobs:
           export KBUILD_BUILD_HOST=github-actions
           make -j$(nproc) O=out ARCH=arm64 \
             CC=clang CLANG_TRIPLE=aarch64-linux-gnu- \
-            CROSS_COMPILE=aarch64-linux-gnu-
+            CROSS_COMPILE=aarch64-linux-gnu- > build.log 2>&1 || {
+              echo "=== BUILD FAILED: last 120 lines ==="
+              tail -n 120 build.log
+              exit 1
+            }
+          echo "=== BUILD OK: last 20 lines ==="
+          tail -n 20 build.log
           ls -lh out/arch/arm64/boot/Image
 
       - name: Package AnyKernel3
